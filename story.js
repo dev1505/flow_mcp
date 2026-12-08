@@ -1,9 +1,9 @@
 /**
  * story.js
- * Builds a disconnected, scene-switching kids story (Ghibli style).
- * Each clip = new scene + new characters so AI video consistency doesn't matter.
- * Audio plan per clip: 50% nature, 30% narrator, 20% reaction/character.
+ * Backward-compatible scene builder + new production plan builder.
  */
+
+import { buildProductionPlan, suggestTopics } from "./script-engine.js";
 
 const GHIBLI = "Studio Ghibli animation style, hand-drawn, soft pastel colors, whimsical, gentle lighting, detailed nature, cozy atmosphere, 360p";
 
@@ -71,3 +71,9 @@ export function buildScenes(topic, clipCount = 6, durationSec = 8) {
     },
   };
 }
+
+export function buildPlan(input) {
+  return buildProductionPlan(input);
+}
+
+export { suggestTopics };

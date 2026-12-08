@@ -1,28 +1,79 @@
 # flow-mcp
 
-End-to-end kids AI video generation via Google **Flow AI** — no API key. Browser automation opens your already-logged-in Chrome profile (Dev Shah / devshah152004@gmail.com, `Profile 4`), generates Ghibli-style reference images + video clips at 360p via Flow AI, stitches into one video, mixes gapless narrator + nature + reaction audio (50/30/20), and writes YouTube metadata.
+End-to-end kids AI video production via Google **Flow AI** (no API key) + deterministic plan/MD generator.
 
-## How to use (open OpenCode, give a topic)
+## Fastest use (OpenCode)
 
-MCP tools: `flow_prompts`, `flow_generate`, `flow_stitch`, `flow_tts_model`, `flow_status`, `flow_progress`, `flow_resume`, `flow_queue`.
+Open OpenCode in this repo and say:
 
-1. Call `flow_prompts` with your topic → get disconnected Ghibli scenes, image/video prompts, checklist, audio plan (50% nature / 30% narrator / 20% reaction).
-2. Call `flow_generate` with the topic → Chrome (Dev Shah Profile 4) opens Flow AI, fills the prompt per clip, clicks "Start generation", checkpoints after every clip. **Flow AI rarely auto-downloads clips** → browser is LEFT OPEN for you to download each generated clip from the Flow AI gallery into `output/clips/clip-1.mp4, clip-2.mp4, ...`.
-3. Once all clips are downloaded, re-run `flow_generate` (resume=true) to skip done clips, then `flow_stitch` → `output/final.mp4` (360p) with gapless audio mix + `output/metadata.json` (title, description, tags) + `output/thumbnail.md` plan.
-4. (Optional) Real Kokoro narrator audio: `flow_tts_model` downloads weights to `output/models/kokoro/`; install `onnxruntime` + `espeak-ng`, run `tts-generate.py` to produce a narrator WAV, then `flow_stitch` with `narratorWav` to swap in real synced narration.
+```text
+Use flow-plan skill.
+topic: "Gaon Ka Sukoon"
+language: "Hindi"
+duration: "2m 30s"
+audioMode: "mix"
+```
 
-Multi-topic: `flow_queue` runs topics sequentially with per-clip checkpoints. Poll `flow_progress` for a live table. Use `flow_resume <topic>` to continue where left.
+Or ask for ideas first:
 
-## Design
+```text
+Use flow-topic skill. niche: kids-village, language: Hindi
+```
 
-- **No API key**: browser automation drives Flow AI (Dev Shah's `Profile 4` = devshah152004@gmail.com).
-- **Profile isolation**: automation runs from a COPY of Profile 4 in `/tmp/opencode/flow-chrome-profile` so it never conflicts with your locked real Chrome profile.
-- **Disconnected scenes**: each clip switches scene/characters (village home, family, rainfall, animals, birds, people walking) so AI video consistency doesn't matter.
-- **360p**, 7–10s per clip, no character voice (narrator only).
-- **Resumable**: per-clip checkpoints in `output/jobs.json`; resume skips done/downloaded clips.
-- **Sign-in aware**: if Flow AI needs login, automation stops and leaves Chrome open for you to sign in manually, then re-runs.
+## What you get
+
+`flow_plan` generates:
+- `output/<slug>/PRODUCTION_<slug>.md` (main manual-run pack, Chhoti-Nadi streamlined)
+- `output/<slug>/plan.json`
+- `output/<slug>/metadata.json`
+- `output/<slug>/transcript.txt`
+
+MD order (priority):
+1. Agent Instructions — Image (READ FIRST)
+2. Agent Instructions — Video (READ FIRST)
+3. Lessons / Consistency Bible / Working method
+4. Phase 1 Reference Images (detailed, continuity-linked)
+5. Phase 2 Videos (detailed, continuity-linked, 0-2/2-5/5-8 beats)
+6. Download & Stitch
+7. **Duration-wise Transcript / Audio timeline (PRIORITY)**
+8. YouTube Metadata + QC checklist
+
+## MCP tools
+
+- `flow_suggest_topics` — topic ideas
+- `flow_plan` — MAIN: topic+language+duration -> full MD/plan
+- `flow_transcript` — duration-wise transcript/timeline
+- `flow_prompts` — legacy prompts or plan mode when duration given
+- `flow_generate` — browser automation (refs/videos), resumable
+- `flow_stitch` — stitch clips + audio mix + metadata
+- `flow_progress` / `flow_resume` / `flow_status` / `flow_queue` / `flow_tts_model`
+
+## Example (MCP call)
+
+```json
+{
+  "name": "flow_plan",
+  "arguments": {
+    "topic": "Chhoti Nadi Ka Din",
+    "language": "Hindi",
+    "duration": "1m 44s",
+    "audioMode": "nature-only"
+  }
+}
+```
+
+## Skills
+
+Project skills in `.opencode/skills/`:
+- `flow-topic` — suggest/pick topic
+- `flow-plan` — main plan/MD generator
+- `flow-transcript` — duration-wise transcript
+- `flow-generate` — generate refs/videos
+- `flow-stitch` — stitch/render
+- `flow-status` — progress/resume
 
 ## Notes
 
-- Flow AI video generation runs on Google's backend (can take minutes per clip and may be limited by credits/model availability — that's outside automation control; the code handles retries and resume).
-- Narrator audio in the first run is a placeholder tone; swap in real Kokoro speech via the weights + `tts-generate.py`.
+- Flow AI generation uses local Chrome profile copy (`Profile 4` / Dev Shah) and may require manual sign-in/download.
+- Default safety: generate refs first, review, then generate videos; one-fix-at-a-time.
+- No API key required for plan generation.

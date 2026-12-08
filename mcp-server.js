@@ -25,11 +25,13 @@ const JOBS_FILE = path.join(OUTPUT, "jobs.json");
 fs.mkdirSync(OUTPUT, { recursive: true });
 fs.mkdirSync(CLIPS, { recursive: true });
 
-let storyMod, browserMod, stitchMod, ttsMod;
+let storyMod, browserMod, stitchMod, ttsMod, renderMod, engineMod;
 const loadStory = () => (storyMod || (storyMod = import("./story.js")));
 const loadBrowser = () => (browserMod || (browserMod = import("./flow-browser.js")));
 const loadStitch = () => (stitchMod || (stitchMod = import("./stitch.js")));
 const loadTts = () => (ttsMod || (ttsMod = import("./tts.js")));
+const loadRender = () => (renderMod || (renderMod = import("./render-md.js")));
+const loadEngine = () => (engineMod || (engineMod = import("./script-engine.js")));
 
 // ---------- Job persistence ----------
 let jobs = { jobs: [] };
@@ -62,12 +64,58 @@ function error(id, code, message, data) {
 // ---------- Tools ----------
 const TOOLS = [
   {
-    name: "flow_prompts",
-    description: "Generate story scenes, image prompts, video prompts, checklist + audio plan for a topic. Disconnected Ghibli scenes, 360p, 7-10s clips, 50/30/20 narrator/nature/reaction audio.",
+    name: "flow_plan",
+    description: "MAIN: Create full production plan + MD (Chhoti-Nadi style) from topic + language + total duration. Writes PRODUCTION_<slug>.md, plan.json, metadata.json, transcript.txt.",
     inputSchema: {
       type: "object",
       properties: {
         topic: { type: "string", description: "Video topic" },
+        language: { type: "string", description: "Narration language (Hindi/English/...)" , default: "Hindi" },
+        duration: { type: "string", description: "Total video duration, e.g. '2m 30s', '90s', '2.5min'" },
+        totalDurationSec: { type: "number", description: "Total duration in seconds (alternative to duration)" },
+        clipSec: { type: "number", default: 8 },
+        audioMode: { type: "string", enum: ["mix", "nature-only", "narrator"], default: "mix" },
+        audience: { type: "string", default: "kids" },
+      },
+      required: ["topic", "language"],
+    },
+  },
+  {
+    name: "flow_suggest_topics",
+    description: "Suggest kid-safe video topics with hook/why. Use before flow_plan when user wants ideas.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        niche: { type: "string", enum: ["kids-village", "bedtime", "moral", "nature"], default: "kids-village" },
+        language: { type: "string", default: "Hindi" },
+        count: { type: "number", default: 5 },
+      },
+    },
+  },
+  {
+    name: "flow_transcript",
+    description: "Return duration-wise transcript/audio timeline from a plan (by topic/slug or planPath).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        topic: { type: "string" },
+        slug: { type: "string" },
+        planPath: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "flow_prompts",
+    description: "Generate production plan/prompts for a topic. If language+duration provided, returns full plan (continuity refs, detailed prompts, transcript). Else legacy 6-scene plan.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        topic: { type: "string", description: "Video topic" },
+        language: { type: "string", default: "Hindi" },
+        duration: { type: "string", description: "Total duration e.g. 2m30s" },
+        totalDurationSec: { type: "number" },
+        clipSec: { type: "number", default: 8 },
+        audioMode: { type: "string", enum: ["mix", "nature-only", "narrator"], default: "mix" },
         clipCount: { type: "number", default: 6 },
         durationSec: { type: "number", default: 8 },
       },
@@ -76,11 +124,16 @@ const TOOLS = [
   },
   {
     name: "flow_generate",
-    description: "Generate ONE topic end-to-end (resumable): Chrome Profile 4 -> Flow AI -> per-clip prompt + generate -> download (manual if no auto-download) -> checkpoint -> stitch -> gapless audio mix -> metadata.",
+    description: "Generate ONE topic end-to-end (resumable): plan/MD -> Chrome Profile 4 -> Flow AI -> per-clip generate -> download -> stitch. Accepts language+duration for full plan mode.",
     inputSchema: {
       type: "object",
       properties: {
         topic: { type: "string", description: "Video topic" },
+        language: { type: "string", default: "Hindi" },
+        duration: { type: "string", description: "Total duration e.g. 2m30s" },
+        totalDurationSec: { type: "number" },
+        clipSec: { type: "number", default: 8 },
+        audioMode: { type: "string", enum: ["mix", "nature-only", "narrator"], default: "mix" },
         clipCount: { type: "number", default: 6 },
         durationSec: { type: "number", default: 8 },
         headless: { type: "boolean", default: false },
@@ -153,9 +206,20 @@ function statusSnapshot() {
 }
 
 // ---------- Orchestrate one job ----------
-async function runJob(topic, { clipCount = 6, durationSec = 8, headless = false, resume = true, pauseAfterRefs = false } = {}) {
+async function runJob(topic, { clipCount = 6, durationSec = 8, headless = false, resume = true, pauseAfterRefs = false, plan = null, mdPath = null } = {}) {
   const s = await loadStory();
-  const story = s.buildScenes(topic, clipCount, durationSec);
+  const story = plan ? {
+    ...plan,
+    clipCount: plan.clipCount,
+    durationSec: plan.clipSec || durationSec,
+    clips: plan.clips.map(c => ({
+      ...c,
+      scene: c.scene || c.beatLabel || `scene-${c.clipNo}`,
+      durationSec: c.durationSec || plan.clipSec || durationSec,
+      audioPlan: c.audioPlan || { natureSounds: c.natureSfx || [], narratorCue: c.narration || "", reactionCue: "" },
+    })),
+    metadataDraft: plan.metadata ? { title: plan.metadata.title, description: plan.metadata.description, tags: plan.metadata.tags } : (plan.metadataDraft || {}),
+  } : s.buildScenes(topic, clipCount, durationSec);
   const b = await loadBrowser();
   const st = await loadStitch();
   const t = await loadTts();
@@ -174,7 +238,7 @@ async function runJob(topic, { clipCount = 6, durationSec = 8, headless = false,
         clipNo: c.clipNo, scene: c.scene, status: "pending", file: null, refFile: null,
         error: null, attempt: 0, needsDownload: false, needsHuman: false, durationSec: c.durationSec,
       })),
-      finalVideo: null, audioMix: null, metadata: null, error: null,
+      finalVideo: null, audioMix: null, metadata: null, error: null, mdPath: mdPath || null, planSlug: story.slug || null, language: story.language || null, audioMode: story.audioMode || null,
     };
     jobs.jobs.push(job); saveJobs();
   } else {
@@ -403,9 +467,75 @@ async function runJob(topic, { clipCount = 6, durationSec = 8, headless = false,
 function fileHash(file) {
   try { return crypto.createHash("md5").update(fs.readFileSync(file)).digest("hex"); } catch { return `missing-${file}`; }
 }
+function resolvePlanInput(args = {}) {
+  const duration = args.duration ?? args.totalDurationSec ?? args.totalDurationMin ?? args.totalDuration;
+  return {
+    topic: args.topic,
+    language: args.language || "Hindi",
+    duration,
+    totalDurationSec: args.totalDurationSec,
+    totalDurationMin: args.totalDurationMin,
+    clipSec: args.clipSec || args.durationSec || 8,
+    audioMode: args.audioMode || "mix",
+    audience: args.audience || "kids",
+  };
+}
+
+async function buildAndWritePlan(args = {}) {
+  const eng = await loadEngine();
+  const rnd = await loadRender();
+  const input = resolvePlanInput(args);
+  if (!input.topic) throw new Error("topic is required");
+  if (!input.duration && !input.totalDurationSec && !input.totalDurationMin) throw new Error("duration is required (e.g. '2m 30s' or totalDurationSec)");
+  const plan = eng.buildProductionPlan(input);
+  const written = rnd.writeProductionPack(plan, OUTPUT);
+  return { plan, ...written };
+}
+
+async function loadPlanByRef({ topic, slug, planPath } = {}) {
+  let p = planPath;
+  if (!p && (slug || topic)) {
+    const s = (slug || String(topic).toLowerCase().replace(/[^a-z0-9\u0900-\u097f]+/gi, "_").replace(/^_+|_+$/g, "")).slice(0,80);
+    p = path.join(OUTPUT, s, "plan.json");
+  }
+  if (!p) throw new Error("provide topic, slug, or planPath");
+  const raw = fs.readFileSync(p, "utf8");
+  return { plan: JSON.parse(raw), planPath: p };
+}
+
 async function handleCall(name, args) {
   try {
+    if (name === "flow_suggest_topics") {
+      const eng = await loadEngine();
+      return { ok: true, suggestions: eng.suggestTopics({ niche: args.niche, language: args.language, count: args.count }) };
+    }
+    if (name === "flow_plan") {
+      const { plan, mdPath, jsonPath, transcriptPath, outDir } = await buildAndWritePlan(args);
+      return {
+        ok: true,
+        message: `Production plan created: ${mdPath}`,
+        topic: plan.topic,
+        language: plan.language,
+        duration: `${plan.totalSec}s (${plan.clipCount} clips x ${plan.clipSec}s)`,
+        audioMode: plan.audioMode,
+        outDir,
+        mdPath,
+        planPath: jsonPath,
+        transcriptPath,
+        clipCount: plan.clipCount,
+        firstClips: plan.clips.slice(0, 3).map(c => ({ n: c.n, time: c.time, beat: c.beatLabel, ref: c.refFile })),
+      };
+    }
+    if (name === "flow_transcript") {
+      const { plan, planPath } = await loadPlanByRef(args);
+      return { ok: true, planPath, topic: plan.topic, language: plan.language, audioMode: plan.audioMode, timeline: plan.transcript, fullNarration: plan.transcript.map(r => `[${r.time}] ${r.narration || "(nature only)"}`).join("\n") };
+    }
     if (name === "flow_prompts") {
+      const hasDuration = !!(args.duration || args.totalDurationSec || args.totalDurationMin);
+      if (hasDuration) {
+        const { plan, mdPath, jsonPath } = await buildAndWritePlan(args);
+        return { ok: true, mode: "production-plan", mdPath, planPath: jsonPath, plan };
+      }
       const s = await loadStory(); return s.buildScenes(args.topic, args.clipCount, args.durationSec);
     }
     if (name === "flow_tts_model") {
@@ -424,15 +554,27 @@ async function handleCall(name, args) {
       return { jobs: rows, totalJobs: jobs.jobs.length, note: "Poll flow_progress to track ongoing work." };
     }
     if (name === "flow_generate") {
+      const hasDuration = !!(args.duration || args.totalDurationSec || args.totalDurationMin);
+      if (hasDuration) {
+        const { plan, mdPath, jsonPath, transcriptPath, outDir } = await buildAndWritePlan(args);
+        const r = await runJob(plan.topic, { clipCount: plan.clipCount, durationSec: plan.clipSec, headless: args.headless, resume: args.resume !== false, plan, mdPath });
+        return { ...r, mdPath, planPath: jsonPath, transcriptPath, outDir };
+      }
       return runJob(args.topic, { clipCount: args.clipCount, durationSec: args.durationSec, headless: args.headless, resume: args.resume !== false });
     }
     if (name === "flow_resume") {
-      return runJob(args.topic, { clipCount: 6, durationSec: 8, headless: args.headless, resume: true });
+      // try to load existing plan for topic
+      let plan = null;
+      try { const r = await loadPlanByRef({ topic: args.topic }); plan = r.plan; } catch {}
+      return runJob(args.topic, { clipCount: plan?.clipCount || 6, durationSec: plan?.clipSec || 8, headless: args.headless, resume: true, plan });
     }
     if (name === "flow_queue") {
       const results = [];
       for (const topic of args.topics) {
-        results.push({ topic, ...(await runJob(topic, { clipCount: args.clipCount, durationSec: args.durationSec, headless: args.headless, resume: true })) });
+        const hasDuration = !!(args.duration || args.totalDurationSec || args.totalDurationMin);
+        let plan = null;
+        if (hasDuration) { const r = await buildAndWritePlan({ ...args, topic }); plan = r.plan; }
+        results.push({ topic, ...(await runJob(topic, { clipCount: plan?.clipCount || args.clipCount, durationSec: plan?.clipSec || args.durationSec, headless: args.headless, resume: true, plan })) });
       }
       return { ok: results.every((r) => r.ok), jobs: results, message: `Queued ${results.length} topic(s).` };
     }
