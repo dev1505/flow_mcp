@@ -1,0 +1,13 @@
+{
+  "name": "flow-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for end-to-end kids AI video generation via Google Flow AI (browser automation, Dev Shah Chrome profile) + ffmpeg stitch + Kokoro TTS audio.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node mcp-server.js",
+    "install-playwright": "npx playwright install-deps chrome 2>/dev/null || true"
+  },
+  "dependencies": {},
+  "devDependencies": {}
+}
