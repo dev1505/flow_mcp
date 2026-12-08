@@ -44,7 +44,7 @@ export function buildScenes(topic, clipCount = 6, durationSec = 8) {
   }
 
   const checklist = [
-    "1. Open Chrome with Dev Shah 'Default' profile; go to flow.google.com (log in if prompted).",
+    "1. Open Chrome with Dev Shah 'Profile 4' (devshah152004@gmail.com); go to flow.google.com (log in if prompted).",
     "2. Generate 1 reference image per clip using the image prompt (Ghibli style).",
     "3. Use each image as reference to generate a 7-10s video clip at 360p.",
     "4. Download each clip (or zip of all clips).",

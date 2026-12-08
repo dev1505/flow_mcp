@@ -105,21 +105,21 @@ function statusSnapshot() {
 async function handleCall(name, args) {
   try {
     if (name === "flow_prompts") {
-      const s = await loadStory;
+      const s = await loadStory();
       return s.buildScenes(args.topic, args.clipCount, args.durationSec);
     }
     if (name === "flow_tts_model") {
-      const t = await loadTts;
+      const t = await loadTts();
       return t.downloadKokoro(args.force);
     }
     if (name === "flow_status") {
       return statusSnapshot();
     }
     if (name === "flow_generate") {
-      const b = await loadBrowser;
-      const st = await loadStitch;
-      const t = await loadTts;
-      const s = await loadStory;
+      const b = await loadBrowser();
+      const st = await loadStitch();
+      const t = await loadTts();
+      const s = await loadStory();
       const story = s.buildScenes(args.topic, args.clipCount, args.durationSec);
       await t.downloadKokoro(false);
       const generated = await b.runFlowAutomation(story, { headless: args.headless });
@@ -138,7 +138,7 @@ async function handleCall(name, args) {
       };
     }
     if (name === "flow_stitch") {
-      const st = await loadStitch;
+      const st = await loadStitch();
       const files = fs.readdirSync(args.clipsDir || CLIPS)
         .filter(f => f.endsWith(".mp4"))
         .sort()
